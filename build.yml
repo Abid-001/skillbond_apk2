@@ -1,0 +1,115 @@
+name: Build SkillBond APK
+
+# Trigger on every push to main/master, or manually from Actions tab
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:   # allows manual "Run workflow" button in GitHub
+
+jobs:
+  build-apk:
+    name: Build APK with Buildozer
+    runs-on: ubuntu-22.04      # MUST be 22.04 — 24.04 breaks buildozer
+
+    steps:
+
+      # ── 1. Checkout your code ───────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Set up Python 3.10 ───────────────────────────────────────────────
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      # ── 3. Install ALL system dependencies needed by Buildozer ─────────────
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y \
+            git \
+            zip \
+            unzip \
+            openjdk-17-jdk \
+            build-essential \
+            ccache \
+            libncurses5-dev \
+            libffi-dev \
+            libssl-dev \
+            zlib1g-dev \
+            autoconf \
+            automake \
+            libtool \
+            pkg-config \
+            libltdl-dev \
+            libsdl2-dev \
+            libsdl2-image-dev \
+            libsdl2-mixer-dev \
+            libsdl2-ttf-dev \
+            libportmidi-dev \
+            libswscale-dev \
+            libavformat-dev \
+            libavcodec-dev \
+            libjpeg-dev \
+            libpng-dev
+
+      # ── 4. Set JAVA_HOME to Java 17 ─────────────────────────────────────────
+      - name: Set JAVA_HOME
+        run: |
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
+          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> $GITHUB_PATH
+
+      # ── 5. Install Python build tools ───────────────────────────────────────
+      - name: Install Python build tools
+        run: |
+          pip install --upgrade pip
+          pip install buildozer==1.5.0 cython==3.0.10 virtualenv
+
+      # ── 6. Cache .buildozer to speed up future builds (~30 min → ~5 min) ───
+      - name: Cache Buildozer global directory
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer/android/platform/build-arm64-v8a/packages
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      # ── 7. Accept Android SDK licenses (required!) ──────────────────────────
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p ~/.android
+          touch ~/.android/repositories.cfg
+          yes | sdkmanager --licenses 2>/dev/null || true
+        continue-on-error: true
+
+      # ── 8. Build the APK ────────────────────────────────────────────────────
+      - name: Build APK
+        run: |
+          yes | buildozer android debug 2>&1 | tee build.log
+        env:
+          ANDROIDSDK:  ${{ github.workspace }}/.buildozer/android/platform/android-sdk
+          ANDROIDNDK:  ${{ github.workspace }}/.buildozer/android/platform/android-ndk-r25b
+          JAVA_HOME:   /usr/lib/jvm/java-17-openjdk-amd64
+
+      # ── 9. Upload the APK as a downloadable artifact ────────────────────────
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: SkillBond-debug-APK
+          path: bin/*.apk
+          retention-days: 30
+
+      # ── 10. Always upload build log (useful for debugging failures) ─────────
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
